@@ -21,19 +21,61 @@ function M.setup(options)
     end
 end
 
+---Return the RTF MIME types supported by richclip on the current platform.
+---richclip's macOS backend maps "application/rtf" (not "text/rtf") to public.rtf.
+local function rtf_mime_types()
+    if vim.fn.has("mac") == 1 then
+        return { "application/rtf" }
+    end
+    return { "text/rtf" }
+end
+
 ---Return the callback to be used by `vim.g.clipboard.copy`.
 function M.copy(reg)
     local is_primary = (reg == '*')
-    return function(lines)
-        local html_selection = {
-            lines = api.selection_to_html(),
-            mime_types = { "text/html" }
+    return function(lines, regtype)
+        local selections = {
+            {
+                lines = lines,
+                mime_types = utils.common_text_mime_types()
+            }
         }
-        local text_selection = {
-            lines = lines,
-            mime_types = utils.common_text_mime_types()
-        }
-        api.to_clip(is_primary, { text_selection, html_selection })
+        if config.enable_html or config.enable_rtf then
+            local yank_opts = {
+                start_pos = vim.fn.getpos("'["),
+                end_pos = vim.fn.getpos("']"),
+                regtype = regtype,
+                exclusive = false,
+            }
+            local matched, trailing_newline = api.matches_yank(lines, yank_opts)
+            if matched then
+                yank_opts.trailing_newline = trailing_newline
+                local ok, rich = pcall(api.selection_to_rich, {
+                    html = config.enable_html,
+                    rtf = config.enable_rtf,
+                }, yank_opts)
+                if ok and rich then
+                    if rich.html then
+                        table.insert(selections, {
+                            lines = rich.html,
+                            mime_types = { "text/html" }
+                        })
+                    end
+                    if rich.rtf then
+                        table.insert(selections, {
+                            lines = rich.rtf,
+                            mime_types = rtf_mime_types()
+                        })
+                    end
+                elseif config.enable_debug then
+                    utils.notify("richclip.copy", {
+                        msg = "Failed to generate rich clipboard formats: " .. tostring(rich),
+                        level = "WARN"
+                    })
+                end
+            end
+        end
+        api.to_clip(is_primary, selections)
     end
 end
 
