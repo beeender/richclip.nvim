@@ -15,9 +15,10 @@ with extra features:
  
 ## Installing
 
-The plugin requires [richclip](https://github.com/beeender/richclip) command
-line utility to be installed. The plugin will try to download the utility if
-necessary on Linux, macOS, and Windows. Or it can be installed separately.
+The plugin requires **Neovim >= 0.11** and the
+[richclip](https://github.com/beeender/richclip) command line utility to be
+installed. The plugin will try to download the utility if necessary on Linux,
+macOS, and Windows. Or it can be installed separately.
 See [richclip#install](https://github.com/beeender/richclip?tab=readme-ov-file#installing).
 
 ### lazy.nvim
@@ -37,9 +38,13 @@ require("richclip").setup({
     --- will try to download it to 'plugin_dir/bin' automatically.
     --- The plugin tries to search for the executable in:
     --- 'richclip_path' if it is set, '$PATH', 'plugin_dir/bin'.
-    richclip_path = nil
+    richclip_path = nil,
     --- Set g:clipboard to let richclip take over the clipboard.
-    set_g_clipboard = true
+    set_g_clipboard = true,
+    --- Copy highlighted selection as text/html.
+    enable_html = true,
+    --- Copy highlighted selection as RTF (application/rtf on macOS, text/rtf elsewhere).
+    enable_rtf = true,
     --- To print debug logs
     enable_debug = false
 })
@@ -51,8 +56,11 @@ require("richclip").setup({
 
 By default, `richclip.nvim` will set itself as the Neovim clipboard provider,
 `"+y` (or other hotkeys set by users) will copy the current selection to the
-clipboard in both `text/plain` and `text/html` format. So the paste client, like
-a word processor, can choose the preferred format to use.
+clipboard in plain text, HTML (`text/html`), and RTF (`application/rtf` on
+macOS / `text/rtf` on Linux). Paste clients (web apps, Keynote, Word, etc.)
+automatically choose their preferred format. To use `richclip.nvim` as a
+plain-text-only clipboard provider, set both `enable_html = false` and
+`enable_rtf = false`.
 
 ### Copy the content with specific mime-type
 

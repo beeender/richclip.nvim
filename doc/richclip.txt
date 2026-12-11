@@ -37,9 +37,13 @@ Options							*richclip-setup-options*
 	--- will try to download it to 'plugin_dir/bin' automatically.
 	--- The plugin tries to search for the executable in:
 	--- 'richclip_path' if it is set, '$PATH', 'plugin_dir/bin'.
-	richclip_path = nil
+	richclip_path = nil,
 	--- Set g:clipboard to let richclip take over the clipboard.
-	set_g_clipboard = true
+	set_g_clipboard = true,
+	--- Copy highlighted selection as text/html.
+	enable_html = true,
+	--- Copy highlighted selection as RTF.
+	enable_rtf = true,
 	--- To print debug logs
 	enable_debug = false
     })

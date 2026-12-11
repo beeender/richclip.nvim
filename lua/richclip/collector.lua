@@ -963,237 +963,268 @@ local function styletable_listchars(state)
   end
 end
 
---- @param name string
---- @return string
-local function highlight_name_to_class_name(name)
-  return (name:gsub('%.', '-'):gsub('@', '-'))
-end
+--- @class richclip.HlAttrs
+--- @field fg? string
+--- @field bg? string
+--- @field bold? boolean
+--- @field italic? boolean
+--- @field underline? boolean
+--- @field undercurl? boolean
+--- @field strikethrough? boolean
 
---- @param name string
---- @return string
-local function name_to_tag(name)
-  return '<span class="' .. highlight_name_to_class_name(name) .. '">'
-end
+--- @class richclip.Span
+--- @field text string
+--- @field hl? richclip.HlAttrs
 
---- @param name string
---- @return string
-local function name_to_style_tag(name, style_tbl)
-  return '<span style="' .. style_tbl[name] .. '">'
-end
+--- @class richclip.Doc
+--- @field font string
+--- @field fonts string[]
+--- @field fg string
+--- @field bg string
+--- @field trailing_newline? boolean
+--- @field lines richclip.Span[][]
 
---- @param _ string
---- @return string
-local function name_to_closetag(_)
-  return '</span>'
-end
-
---- @param str string
---- @param tabstop string|false?
---- @return string
-local function html_escape(str, tabstop)
-  str = str:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;'):gsub('"', '&quot;'):gsub(' ', '&#32;')
-  if tabstop then
-    --- @type string
-    str = str:gsub('\t', tabstop)
+--- @param hlid integer
+--- @return richclip.HlAttrs|false
+local function resolve_hl_attrs(hlid)
+  local fg = vim.fn.synIDattr(hlid, 'fg#')
+  local bg = vim.fn.synIDattr(hlid, 'bg#')
+  local attrs = {
+    fg = fg ~= '' and cterm_to_hex(fg) or nil,
+    bg = bg ~= '' and cterm_to_hex(bg) or nil,
+    bold = vim.fn.synIDattr(hlid, 'bold') ~= '' or nil,
+    italic = vim.fn.synIDattr(hlid, 'italic') ~= '' or nil,
+    underline = vim.fn.synIDattr(hlid, 'underline') ~= '' or nil,
+    undercurl = vim.fn.synIDattr(hlid, 'undercurl') ~= '' or nil,
+    strikethrough = vim.fn.synIDattr(hlid, 'strikethrough') ~= '' or nil,
+  }
+  if next(attrs) == nil then
+    return false
   end
-  return str
+  return attrs
 end
 
---- @param out string[]
---- @param state vim.tohtml.state.global
-local function extend_style(out, state)
-  table.insert(out, '<style>')
-  table.insert(out, ('* {font-family: %s}'):format(state.font))
-  table.insert(
-    out,
-    ('body {background-color: %s; color: %s}'):format(state.background, state.foreground)
-  )
-  for hlid, name in pairs(state.highlights_name) do
-    --TODO(altermo) use local namespace (instead of global 0)
-    local fg = vim.fn.synIDattr(hlid, 'fg#')
-    local bg = vim.fn.synIDattr(hlid, 'bg#')
-    local decor_line = {}
-    if vim.fn.synIDattr(hlid, 'underline') ~= '' then
-      table.insert(decor_line, 'underline')
+--- @param hl_cache table<integer, richclip.HlAttrs|false>
+--- @param stack integer[]
+--- @param extra_hlid? integer
+--- @return richclip.HlAttrs?
+local function merge_hl_attrs(hl_cache, stack, extra_hlid)
+  local n = #stack
+  if n == 0 then
+    if not extra_hlid then
+      return nil
     end
-    if vim.fn.synIDattr(hlid, 'strikethrough') ~= '' then
-      table.insert(decor_line, 'line-through')
+    return hl_cache[extra_hlid] or nil
+  end
+  if n == 1 and not extra_hlid then
+    return hl_cache[stack[1]] or nil
+  end
+
+  local merged = {}
+  local has_any = false
+  local function apply(hlid)
+    local a = hl_cache[hlid]
+    if not a then
+      return
     end
-    if vim.fn.synIDattr(hlid, 'undercurl') ~= '' then
-      table.insert(decor_line, 'underline')
+    for k, v in pairs(a) do
+      merged[k] = v
+      has_any = true
     end
-    local c = {
-      color = fg ~= '' and cterm_to_hex(fg) or nil,
-      ['background-color'] = bg ~= '' and cterm_to_hex(bg) or nil,
-      ['font-style'] = vim.fn.synIDattr(hlid, 'italic') ~= '' and 'italic' or nil,
-      ['font-weight'] = vim.fn.synIDattr(hlid, 'bold') ~= '' and 'bold' or nil,
-      ['text-decoration-line'] = not vim.tbl_isempty(decor_line) and table.concat(decor_line, ' ')
-        or nil,
-      --TODO(altermo) if strikethrough and undercurl then the strikethrough becomes wavy
-      ['text-decoration-style'] = vim.fn.synIDattr(hlid, 'undercurl') ~= '' and 'wavy' or nil,
+  end
+
+  for i = 1, n do
+    apply(stack[i])
+  end
+  if extra_hlid then
+    apply(extra_hlid)
+  end
+  return has_any and merged or nil
+end
+
+--- @param a? richclip.HlAttrs
+--- @param b? richclip.HlAttrs
+--- @return boolean
+local function hl_equal(a, b)
+  if a == b then
+    return true
+  end
+  if not a or not b then
+    return false
+  end
+  return a.fg == b.fg
+    and a.bg == b.bg
+    and a.bold == b.bold
+    and a.italic == b.italic
+    and a.underline == b.underline
+    and a.undercurl == b.undercurl
+    and a.strikethrough == b.strikethrough
+end
+
+--- @param line_spans table[]
+--- @param text? string
+--- @param hl? richclip.HlAttrs
+local function append_span(line_spans, text, hl)
+  if not text or text == '' then
+    return
+  end
+  local last = line_spans[#line_spans]
+  if last and hl_equal(last.hl, hl) then
+    table.insert(last._parts, text)
+  else
+    table.insert(line_spans, { _parts = { text }, hl = hl })
+  end
+end
+
+--- Finalize accumulated span part lists into flat `richclip.Span[]`.
+--- @param line_spans table[]
+--- @return richclip.Span[]
+local function finalize_line(line_spans)
+  local result = {}
+  for i = 1, #line_spans do
+    result[i] = {
+      text = table.concat(line_spans[i]._parts),
+      hl = line_spans[i].hl,
     }
-    local attrs = {}
-    for attr, val in pairs(c) do
-      table.insert(attrs, attr .. ': ' .. val)
-    end
-    table.insert(
-      out,
-      '.' .. highlight_name_to_class_name(name) .. ' {' .. table.concat(attrs, '; ') .. '}'
-    )
   end
-  table.insert(out, '</style>')
+  return result
 end
 
---- @param out string[]
---- @param state vim.tohtml.state.global
-local function extend_head(out, state)
-  table.insert(out, '<head>')
-  table.insert(out, '<meta charset="UTF-8">')
-  -- Simplify the elements in head. Some editors (like abiword) cannot handle them.
-  -- if state.title ~= false then
-  --   table.insert(out, ('<title>%s</title>'):format(state.title))
-  -- end
-  -- local colorscheme = vim.api.nvim_exec2('colorscheme', { output = true }).output
-  -- table.insert(
-  --   out,
-  --   ('<meta name="colorscheme" content="%s"></meta>'):format(html_escape(colorscheme))
-  -- )
-  -- Don't create style in the head. Embed the style.
-  -- extend_style(out, state)
-  table.insert(out, '</head>')
-end
-
---- @param out string[]
---- @param state vim.tohtml.state
---- @param row integer
-local function _extend_virt_lines(out, state, row)
-  local style_line = state.style[row]
-  for _, virt_line in ipairs(style_line.virt_lines) do
-    local virt_s = ''
-    for _, v in ipairs(virt_line) do
-      if v[2] then
-        -- virt_s = virt_s .. (name_to_tag(state.highlights_name[v[2]]))
-        virt_s = virt_s .. (name_to_style_tag(state.highlights_name[v[2]], state.highlights_styles))
-      end
-      virt_s = virt_s .. v[1]
-      if v[2] then
-        --- @type string
-        virt_s = virt_s .. (name_to_closetag(state.highlights_name[v[2]]))
-      end
-    end
-    table.insert(out, virt_s)
+--- Expand tabs in a string starting at display column `vcol` (0-based),
+--- respecting the current buffer's `tabstop` and `vartabstop`.
+--- @param str string
+--- @param vcol integer
+--- @return string, integer
+local function expand_tabs_with_vcol(str, vcol)
+  if not str:find('\t', 1, true) then
+    return str, vcol + vim.fn.strdisplaywidth(str, vcol)
   end
-end
-
---- @param state vim.tohtml.state
---- @param row integer
---- @return string
-local function _pre_text_to_html(state, row)
-  local style_line = state.style[row]
-  local s = ''
-  for _, pre_text in ipairs(style_line.pre_text) do
-    if pre_text[2] then
-      -- s = s .. (name_to_tag(state.highlights_name[pre_text[2]]))
-      s = s .. (name_to_style_tag(state.highlights_name[pre_text[2]], state.highlights_styles))
-    end
-    s = s .. (html_escape(pre_text[1], state.tabstop))
-    if pre_text[2] then
-      --- @type string
-      s = s .. (name_to_closetag(state.highlights_name[pre_text[2]]))
-    end
-  end
-  return s
-end
-
---- @param state vim.tohtml.state
---- @param char table
---- @return string
-local function _char_to_html(state, char)
-  local s = ''
-  if char[2] then
-    -- s = s .. name_to_tag(state.highlights_name[char[2]])
-    s = s .. name_to_style_tag(state.highlights_name[char[2]], state.highlights_styles)
-  end
-  s = s .. html_escape(char[1], state.tabstop)
-  if char[2] then
-    s = s .. name_to_closetag(state.highlights_name[char[2]])
-  end
-  return s
-end
-
---- @param state vim.tohtml.state
---- @param cell vim.tohtml.cell
---- @return string
-local function _virt_text_to_html(state, cell)
-  local s = ''
-  for _, v in ipairs(cell[3]) do
-    if v[2] then
-      -- s = s .. (name_to_tag(state.highlights_name[v[2]]))
-      s = s .. (name_to_style_tag(state.highlights_name[v[2]], state.highlights_styles))
-    end
-    --- @type string
-    s = s .. html_escape(v[1], state.tabstop)
-    if v[2] then
-      s = s .. name_to_closetag(state.highlights_name[v[2]])
-    end
-  end
-  return s
-end
-
-local function pre_to_single_line(out)
-    local ret = "<pre>"
-    for i, line in ipairs(out) do
-        -- line = string.gsub(line, ' ', '&#32;')
-        -- line = string.gsub(line, '\t', '&#09;')
-        if i ~= #out then
-            line = line .. '<br>'
-        end
-        ret = ret .. line
-    end
-    ret = ret .. '</pre>'
-    return ret
-end
-
---- @param out string[]
---- @param state vim.tohtml.state
-local function extend_pre(g_out, state)
-  local styletable = state.style
   local out = {}
-  -- table.insert(out, '<pre>')
-  local out_start = #out
+  local i = 1
+  local n = #str
+  while i <= n do
+    local tab_pos = str:find('\t', i, true)
+    if not tab_pos then
+      local chunk = str:sub(i)
+      table.insert(out, chunk)
+      vcol = vcol + vim.fn.strdisplaywidth(chunk, vcol)
+      break
+    end
+    if tab_pos > i then
+      local chunk = str:sub(i, tab_pos - 1)
+      table.insert(out, chunk)
+      vcol = vcol + vim.fn.strdisplaywidth(chunk, vcol)
+    end
+    local spaces = vim.fn.strdisplaywidth('\t', vcol)
+    table.insert(out, (' '):rep(spaces))
+    vcol = vcol + spaces
+    i = tab_pos + 1
+  end
+  return table.concat(out), vcol
+end
+
+--- Compute display column (0-based) for each 1-based byte column of `line` up to `#line + 1`.
+--- Must be called in the target window/buffer context so `tabstop`/`vartabstop` apply.
+--- @param line string
+--- @return integer[]
+local function compute_byte_vcols(line)
+  local vcols = {}
+  local vcol = 0
+  local i = 1
+  local n = #line
+  while i <= n do
+    local b = line:byte(i)
+    if b == 9 then -- '\t'
+      vcols[i] = vcol
+      vcol = vcol + vim.fn.strdisplaywidth('\t', vcol)
+      i = i + 1
+    elseif b < 0x80 and (i == n or line:byte(i + 1) < 0x80) then
+      -- Plain ASCII byte not followed by a non-ASCII (e.g. combining) byte
+      vcols[i] = vcol
+      vcol = vcol + ((b >= 0x20 and b ~= 0x7F) and 1 or 2)
+      i = i + 1
+    else
+      -- Group optional ASCII base char + contiguous non-ASCII bytes so combining
+      -- marks and multibyte characters are measured accurately by Neovim.
+      local j = i + 1
+      while j <= n and line:byte(j) >= 0x80 do
+        j = j + 1
+      end
+      local run_end = j - 1
+      for k = i, run_end do
+        vcols[k] = vcol
+      end
+      vcol = vcol + vim.fn.strdisplaywidth(line:sub(i, run_end), vcol)
+      i = j
+    end
+  end
+  vcols[n + 1] = vcol
+  return vcols
+end
+
+--- @param state vim.tohtml.state
+--- @param hl_cache table<integer, richclip.HlAttrs|false>
+--- @return richclip.Span[][]
+local function build_lines(state, hl_cache)
+  local styletable = state.style
+  --- @type richclip.Span[][]
+  local doc_lines = {}
   local hide_count = 0
   --- @type integer[]
   local stack = {}
 
-  local before = ''
-  local after = ''
-  local function loop(row)
-    local inside = row <= state.end_ and row >= state.start
+  local function process_row(row)
+    local bounds = state.row_bounds and state.row_bounds[row]
+    local inside
+    local col_start, col_end, start_off, end_off = 1, math.huge, 0, 0
+    if state.row_bounds then
+      inside = bounds ~= nil
+      if bounds then
+        col_start, col_end = bounds[1], bounds[2]
+        start_off, end_off = bounds[3] or 0, bounds[4] or 0
+      end
+    else
+      inside = row >= state.start and row <= state.end_
+    end
+
     local style_line = styletable[row]
     if style_line.hide and (styletable[row - 1] or {}).hide then
       return
     end
-    if inside then
-      _extend_virt_lines(out, state, row)
+    local line = vim.api.nvim_buf_get_lines(state.bufnr, row - 1, row, false)[1] or ''
+    if inside and col_start == 1 and start_off == 0 and col_end >= 1 then
+      for _, virt_line in ipairs(style_line.virt_lines) do
+        local virt_spans = {}
+        for _, v in ipairs(virt_line) do
+          local hl = v[2] and (hl_cache[v[2]] or nil) or nil
+          append_span(virt_spans, v[1], hl)
+        end
+        table.insert(doc_lines, finalize_line(virt_spans))
+      end
     end
-    --Possible improvement (altermo):
-    --Instead of looping over all the buffer characters per line,
-    --why not loop over all the style_line cells,
-    --and then calculating the amount of text.
     if style_line.hide then
       return
     end
-    local line = vim.api.nvim_buf_get_lines(state.bufnr, row - 1, row, false)[1] or ''
-    local s = ''
-    if inside then
-      s = s .. _pre_text_to_html(state, row)
+
+    local line_spans = {}
+    local vcols = inside and compute_byte_vcols(line) or nil
+    if inside and col_start == 1 and start_off == 0 and col_end >= 1 then
+      local pre_vcol = 0
+      for _, pre_text in ipairs(style_line.pre_text) do
+        local hl = pre_text[2] and (hl_cache[pre_text[2]] or nil) or nil
+        local txt
+        txt, pre_vcol = expand_tabs_with_vcol(pre_text[1], pre_vcol)
+        append_span(line_spans, txt, hl)
+      end
     end
+
     local true_line_len = #line + 1
     for k in pairs(style_line) do
       if type(k) == 'number' and k > true_line_len then
         true_line_len = k
       end
     end
+
     for col = 1, true_line_len do
       local cell = style_line[col]
       --- @type table?
@@ -1206,20 +1237,14 @@ local function extend_pre(g_out, state)
               hide_count = hide_count - 1
             end
           else
-            --- @type integer?
             local index
             for idx = #stack, 1, -1 do
-              s = s .. (name_to_closetag(state.highlights_name[stack[idx]]))
               if stack[idx] == hlid then
                 index = idx
                 break
               end
             end
-            assert(index, 'a coles tag which has no corresponding open tag')
-            for idx = index + 1, #stack do
-              -- s = s .. (name_to_tag(state.highlights_name[stack[idx]]))
-              s = s .. (name_to_style_tag(state.highlights_name[stack[idx]], state.highlights_styles))
-            end
+            assert(index, 'a close tag which has no corresponding open tag')
             table.remove(stack, index)
           end
         end
@@ -1231,13 +1256,16 @@ local function extend_pre(g_out, state)
             end
           else
             table.insert(stack, hlid)
-            -- s = s .. (name_to_tag(state.highlights_name[hlid]))
-            s = s .. (name_to_style_tag(state.highlights_name[hlid], state.highlights_styles))
           end
         end
 
-        if cell[3] and inside then
-          s = s .. _virt_text_to_html(state, cell)
+        if cell[3] and inside and col >= col_start and col <= col_end then
+          local vt_vcol = vcols[col] or vcols[#line + 1] or 0
+          for _, v in ipairs(cell[3]) do
+            local txt
+            txt, vt_vcol = expand_tabs_with_vcol(v[1], vt_vcol)
+            append_span(line_spans, txt, merge_hl_attrs(hl_cache, stack, v[2]))
+          end
         end
 
         char = cell[4][#cell[4]]
@@ -1247,105 +1275,141 @@ local function extend_pre(g_out, state)
         break
       end
 
-      if hide_count == 0 and inside then
-        s = s
-          .. _char_to_html(
-            state,
-            char
-              or { vim.api.nvim_buf_get_text(state.bufnr, row - 1, col - 1, row - 1, col, {})[1] }
-          )
+      if hide_count == 0 and inside and col >= col_start and col <= col_end then
+        local cur_vcol = vcols[col] or vcols[#line + 1] or 0
+        if char then
+          local txt = expand_tabs_with_vcol(char[1], cur_vcol)
+          append_span(line_spans, txt, merge_hl_attrs(hl_cache, stack, char[2]))
+        else
+          local ch = line:sub(col, col)
+          if ch == '\t' then
+            local tab_w = vim.fn.strdisplaywidth('\t', cur_vcol)
+            local lo = (col == col_start) and start_off or 0
+            local hi = (col == col_end and end_off > 0) and end_off or tab_w
+            ch = (' '):rep(math.max(0, hi - lo))
+          end
+          append_span(line_spans, ch, merge_hl_attrs(hl_cache, stack, nil))
+        end
       end
     end
-    if row > state.end_ + 1 then
-      after = after .. s
-    elseif row < state.start then
-      before = s .. before
-    else
-      table.insert(out, s)
+
+    if inside then
+      table.insert(doc_lines, finalize_line(line_spans))
     end
   end
 
-  for row = 1, vim.api.nvim_buf_line_count(state.bufnr) + 1 do
-    loop(row)
-  end
-  if before ~= nil and before ~= "" then
-      table.insert(out, 1, before)
-  end
-  out[#out] = out[#out] .. after
-  assert(#stack == 0, 'an open HTML tag was never closed')
-  --  table.insert(out, '</pre>')
-  local pre_line = pre_to_single_line(out)
-  table.insert(g_out, pre_line)
-end
-
---- @param out string[]
---- @param global_state vim.tohtml.state.global
---- @param fn fun()
-local function extend_body(out, global_state, fn)
-  table.insert(out, '<body>')
-  table.insert(out, ('<div style="background-color:%s;color:%s">'):format(
-                    global_state.background, global_state.foreground))
-  fn()
-  table.insert(out, '</div>')
-  table.insert(out, '</body>')
-end
-
---- @param out string[]
---- @param fn fun()
-local function extend_html(out, fn)
-  -- This cannot be recognized by abiword
-  -- table.insert(out, '<!DOCTYPE html>')
-  table.insert(out, '<html>')
-  fn()
-  table.insert(out, '</html>')
+  vim.api.nvim_win_call(state.winid, function()
+    for row = 1, vim.api.nvim_buf_line_count(state.bufnr) + 1 do
+      process_row(row)
+    end
+  end)
+  assert(#stack == 0, 'an open highlight tag was never closed')
+  return doc_lines
 end
 
 --- @param winid integer
 --- @param global_state vim.tohtml.state.global
 --- @return vim.tohtml.state
 local function global_state_to_state(winid, global_state)
-  local bufnr = vim.api.nvim_win_get_buf(winid)
+  local actual_winid = winid == 0 and vim.api.nvim_get_current_win() or winid
+  local bufnr = vim.api.nvim_win_get_buf(actual_winid)
   local opt = global_state.conf
   local width = opt.width or vim.bo[bufnr].textwidth
   if not width or width < 1 then
-    width = vim.api.nvim_win_get_width(winid)
+    width = vim.api.nvim_win_get_width(actual_winid)
   end
-  local range = opt.range or { 1, vim.api.nvim_buf_line_count(bufnr) }
+
+  local regtype = opt.regtype
+  if regtype == 'b' then
+    regtype = '\22'
+  end
+
+  local row_bounds
+  local start_row, end_row
+  if opt.start_pos and opt.end_pos then
+    local rtype = regtype or 'v'
+    local rpos = vim.api.nvim_win_call(actual_winid, function()
+      return vim.fn.getregionpos(opt.start_pos, opt.end_pos, {
+        type = rtype,
+        exclusive = opt.exclusive or false,
+      })
+    end)
+    row_bounds = {}
+    for _, entry in ipairs(rpos) do
+      local row = entry[1][2]
+      local sc = entry[1][3]
+      local so = entry[1][4] or 0
+      local ec = entry[2][3]
+      local eo = entry[2][4] or 0
+      if sc == 0 then
+        -- Empty row (e.g. short line inside a blockwise selection or empty line)
+        row_bounds[row] = { 1, 0, 0, 0 }
+      elseif rtype == 'V' then
+        row_bounds[row] = { 1, math.huge, 0, 0 }
+      else
+        row_bounds[row] = { sc, ec, so, eo }
+      end
+      if not start_row or row < start_row then
+        start_row = row
+      end
+      if not end_row or row > end_row then
+        end_row = row
+      end
+    end
+  end
+
+  if not start_row or not end_row then
+    local range = opt.range or { 1, vim.api.nvim_buf_line_count(bufnr) }
+    start_row, end_row = range[1], range[2]
+  end
+
+  local tabstop_n = vim.bo[bufnr].tabstop
+  if not tabstop_n or tabstop_n < 1 then
+    tabstop_n = 8
+  end
+
   local state = setmetatable({
-    winid = winid == 0 and vim.api.nvim_get_current_win() or winid,
-    opt = vim.wo[winid],
+    winid = actual_winid,
+    opt = vim.wo[actual_winid],
     style = generate_styletable(bufnr),
     bufnr = bufnr,
-    tabstop = (' '):rep(vim.bo[bufnr].tabstop),
+    tabstop = (' '):rep(tabstop_n),
+    tabstop_n = tabstop_n,
     width = width,
-    start = range[1],
-    end_ = range[2],
+    start = start_row,
+    end_ = end_row,
+    row_bounds = row_bounds,
+    regtype = regtype or 'V',
   }, { __index = global_state })
   return state --[[@as vim.tohtml.state]]
 end
 
---- @param opt vim.tohtml.opt
---- @param title? string
---- @return vim.tohtml.state.global
-local function opt_to_global_state(opt, title)
+--- @param opt table
+--- @return vim.tohtml.state.global, string[]
+local function opt_to_global_state(opt)
   local fonts = {}
   if opt.font then
-    fonts = type(opt.font) == 'string' and { opt.font } or opt.font --[[@as (string[])]]
+    fonts = type(opt.font) == 'string' and { opt.font } or opt.font --[[@as string[] ]]
   elseif vim.o.guifont:match('^[^:]+') then
-    table.insert(fonts, vim.o.guifont:match('^[^:]+'))
+    for f in vim.o.guifont:match('^[^:]+'):gmatch('[^,]+') do
+      local trimmed = vim.trim(f)
+      if trimmed ~= '' then
+        table.insert(fonts, trimmed)
+      end
+    end
   end
   table.insert(fonts, 'monospace')
   --- @type vim.tohtml.state.global
   local state = {
     background = get_background_color(),
     foreground = get_foreground_color(),
-    title = opt.title or title or false,
+    title = false,
     font = table.concat(fonts, ','),
     highlights_name = {},
     highlights_styles = {},
     conf = opt,
   }
-  return state
+  return state, fonts
 end
 
 --- @type fun(state: vim.tohtml.state)[]
@@ -1365,108 +1429,46 @@ local styletable_funcs = {
 local function state_generate_style(state)
   vim.api.nvim_win_call(state.winid, function()
     for _, fn in ipairs(styletable_funcs) do
-      --- @type string?
-      local cond
-      if type(fn) == 'table' then
-        cond = fn[2] --[[@as string]]
-        --- @type function
-        fn = fn[1]
-      end
-      if not cond or cond(state) then
-        fn(state)
-      end
+      fn(state)
     end
   end)
-end
-
---- @param state vim.tohtml.state
-local function state_generate_highlight_style(state)
-  for hlid, name in pairs(state.highlights_name) do
-    --TODO(altermo) use local namespace (instead of global 0)
-    local fg = vim.fn.synIDattr(hlid, 'fg#')
-    local bg = vim.fn.synIDattr(hlid, 'bg#')
-    local decor_line = {}
-    if vim.fn.synIDattr(hlid, 'underline') ~= '' then
-      table.insert(decor_line, 'underline')
-    end
-    if vim.fn.synIDattr(hlid, 'strikethrough') ~= '' then
-      table.insert(decor_line, 'line-through')
-    end
-    if vim.fn.synIDattr(hlid, 'undercurl') ~= '' then
-      table.insert(decor_line, 'underline')
-    end
-    local c = {
-      color = fg ~= '' and cterm_to_hex(fg) or nil,
-      ['background-color'] = bg ~= '' and cterm_to_hex(bg) or nil,
-      ['font-style'] = vim.fn.synIDattr(hlid, 'italic') ~= '' and 'italic' or nil,
-      ['font-weight'] = vim.fn.synIDattr(hlid, 'bold') ~= '' and 'bold' or nil,
-      ['text-decoration-line'] = not vim.tbl_isempty(decor_line) and table.concat(decor_line, ' ')
-        or nil,
-      --TODO(altermo) if strikethrough and undercurl then the strikethrough becomes wavy
-      ['text-decoration-style'] = vim.fn.synIDattr(hlid, 'undercurl') ~= '' and 'wavy' or nil,
-    }
-    local attrs = {}
-    for attr, val in pairs(c) do
-      table.insert(attrs, attr .. ': ' .. val)
-    end
-    state.highlights_styles[name] = table.concat(attrs, '; ')
-  end
-end
-
---- @param winid integer
---- @param opt? vim.tohtml.opt
---- @return string[]
-local function win_to_html(winid, opt)
-  opt = opt or {}
-  local title = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(winid))
-
-  local global_state = opt_to_global_state(opt, title)
-  local state = global_state_to_state(winid, global_state)
-  state_generate_style(state)
-  state_generate_highlight_style(state)
-
-  local html = {}
-  extend_html(html, function()
-    extend_head(html, global_state)
-    extend_body(html, global_state, function()
-      extend_pre(html, state)
-    end)
-  end)
-  return html
 end
 
 local M = {}
 
---- @class vim.tohtml.opt
---- @inlinedoc
----
---- Title tag to set in the generated HTML code.
---- (default: buffer name)
---- @field title? string|false
----
---- Show line numbers.
---- (default: `false`)
---- @field number_lines? boolean
----
---- Fonts to use.
---- (default: `guifont`)
---- @field font? string[]|string
----
---- Width used for items which are either right aligned or repeat a character
---- infinitely.
---- (default: 'textwidth' if non-zero or window width otherwise)
---- @field width? integer
----
---- Range of rows to use.
---- (default: entire buffer)
---- @field range? integer[]
+--- Collect highlighted lines and styling metadata from a window into a format-agnostic IR.
+--- @param winid? integer Window to collect from (defaults to current window)
+--- @param opt? table Optional parameters (`range`, `number_lines`, `font`, `width`)
+--- @return richclip.Doc
+function M.collect(winid, opt)
+  winid = winid or 0
+  opt = opt or {}
 
---- Converts the buffer shown in the window {winid} to HTML and returns the output as a list of string.
---- @param winid? integer Window to convert (defaults to current window)
---- @param opt? vim.tohtml.opt Optional parameters.
---- @return string[]
-function M.tohtml(winid, opt)
-  return win_to_html(winid or 0, opt)
+  local global_state, fonts = opt_to_global_state(opt)
+  local state = global_state_to_state(winid, global_state)
+  state_generate_style(state)
+
+  --- @type table<integer, richclip.HlAttrs|false>
+  local hl_cache = {}
+  for hlid, _ in pairs(state.highlights_name) do
+    hl_cache[hlid] = resolve_hl_attrs(hlid)
+  end
+
+  local trailing_newline
+  if opt.trailing_newline ~= nil then
+    trailing_newline = opt.trailing_newline
+  else
+    trailing_newline = state.regtype == 'V'
+  end
+
+  return {
+    font = fonts[1],
+    fonts = fonts,
+    fg = global_state.foreground,
+    bg = global_state.background,
+    trailing_newline = trailing_newline,
+    lines = build_lines(state, hl_cache),
+  }
 end
 
 return M

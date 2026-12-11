@@ -10,6 +10,18 @@ CONFIG.with_defaults = function(options)
     else
         CONFIG.set_g_clipboard = options.set_g_clipboard
     end
+    --- Copy highlighted selection as text/html.
+    if options.enable_html == nil then
+        CONFIG.enable_html = true
+    else
+        CONFIG.enable_html = options.enable_html
+    end
+    --- Copy highlighted selection as text/rtf.
+    if options.enable_rtf == nil then
+        CONFIG.enable_rtf = true
+    else
+        CONFIG.enable_rtf = options.enable_rtf
+    end
     --- To print debug logs
     CONFIG.enable_debug = options.debug or false
 end
