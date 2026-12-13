@@ -21,6 +21,7 @@ lazy.nvim						*richclip-setup-lazy*
 >
     {
         'beeender/richclip.nvim',
+        build = ":RichClip install",
         config = function() require("richclip").setup() end
     }
 <
@@ -33,10 +34,10 @@ intended.
 Options							*richclip-setup-options*
 >
     require("richclip").setup({
-	--- Specify the richclip executable path. If it is nil, the plugin
-	--- will try to download it to 'plugin_dir/bin' automatically.
-	--- The plugin tries to search for the executable in:
-	--- 'richclip_path' if it is set, '$PATH', 'plugin_dir/bin'.
+	--- Specify the richclip executable path.
+	--- The plugin searches for the executable in:
+	--- 'richclip_path' if set, '$PATH', 'stdpath("data")/richclip'.
+	--- Run ':RichClip install' to download it.
 	richclip_path = nil,
 	--- Set g:clipboard to let richclip take over the clipboard.
 	set_g_clipboard = true,
@@ -62,6 +63,10 @@ Try to paste the content with the specified mime-type from the clipboard.
 Trigger the completion list after 'load' sub-command to show what mime-types
 are supported by the current clipboard content. Common TEXT mime-type will be
 used if the type argument is omitted.
+
+:RichClip install					*Richclip-Install*
+Download and install the required richclip binary into
+`stdpath("data")/richclip`.
 
 ==============================================================================
 4. API							*richclip-api*

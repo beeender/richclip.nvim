@@ -87,6 +87,21 @@ local sub_commands = {
     ["paste"] = {
         run = function(args) return do_paste(false, args) end,
         completion = function(args) return completion_callback_paste(false, args) end
+    },
+    ["install"] = {
+        run = function() return binary.install() end,
+        completion = function() return {} end
+    },
+    ["cancel"] = {
+        run = function()
+            if not binary.cancel_install() then
+                utils.notify("cmd.cancel", {
+                    msg = 'No "richclip" installation is currently in progress.',
+                    level = "INFO"
+                })
+            end
+        end,
+        completion = function() return {} end
     }
 }
 
