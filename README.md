@@ -16,9 +16,9 @@ with extra features:
 ## Installing
 
 The plugin requires **Neovim >= 0.11** and the
-[richclip](https://github.com/beeender/richclip) command line utility to be
-installed. The plugin will try to download the utility if necessary on Linux,
-macOS, and Windows. Or it can be installed separately.
+[richclip](https://github.com/beeender/richclip) command line utility.
+Run `:RichClip install` in Neovim to download the binary (Linux, macOS, and
+Windows), or install it separately.
 See [richclip#install](https://github.com/beeender/richclip?tab=readme-ov-file#installing).
 
 ### lazy.nvim
@@ -26,6 +26,7 @@ See [richclip#install](https://github.com/beeender/richclip?tab=readme-ov-file#i
 ```lua
 {
     'beeender/richclip.nvim',
+    build = ":RichClip install",
     config = function() require("richclip").setup() end
 }
 ```
@@ -34,10 +35,10 @@ See [richclip#install](https://github.com/beeender/richclip?tab=readme-ov-file#i
 
 ```lua
 require("richclip").setup({
-    --- Specify the richclip executable path. If it is nil, the plugin
-    --- will try to download it to 'plugin_dir/bin' automatically.
-    --- The plugin tries to search for the executable in:
-    --- 'richclip_path' if it is set, '$PATH', 'plugin_dir/bin'.
+    --- Specify the richclip executable path.
+    --- The plugin searches for the executable in:
+    --- 'richclip_path' if set, '$PATH', 'stdpath("data")/richclip'.
+    --- Run ':RichClip install' to download the binary into 'stdpath("data")/richclip'.
     richclip_path = nil,
     --- Set g:clipboard to let richclip take over the clipboard.
     set_g_clipboard = true,
